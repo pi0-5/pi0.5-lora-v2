@@ -576,6 +576,7 @@ class LeRobotPiperDataConfig(DataConfigFactory):
     # 我们的 actions 是「绝对关节角目标」，而 pi0/pi0.5 训练用 delta 动作，
     # 所以要把前 6 维（关节）转成相对当前状态的增量，第 7 维（夹爪）保持绝对值。
     use_delta_actions: bool = True
+    wrist_only: bool = False
 
     @override
     def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
@@ -584,7 +585,7 @@ class LeRobotPiperDataConfig(DataConfigFactory):
             inputs=[
                 _transforms.RepackTransform(
                     {
-                        "observation/image": "image",
+                        **({} if self.wrist_only else {"observation/image": "image"}),
                         "observation/wrist_image": "wrist_image",
                         "observation/state": "state",
                         "actions": "actions",
@@ -598,7 +599,7 @@ class LeRobotPiperDataConfig(DataConfigFactory):
         # 它读的就是 observation/image、observation/wrist_image、observation/state、prompt，
         # 且输出只取前 7 维动作 —— 正好和我们的 7 维动作空间一致。
         data_transforms = _transforms.Group(
-            inputs=[libero_policy.LiberoInputs(model_type=model_config.model_type)],
+            inputs=[libero_policy.LiberoInputs(model_type=model_config.model_type, wrist_only=self.wrist_only)],
             outputs=[libero_policy.LiberoOutputs()],
         )
 
@@ -1078,6 +1079,33 @@ _CONFIGS = [
     # ==========================================================================
     # ▲▲▲【新增结束】▲▲▲
     # ==========================================================================
+    TrainConfig(
+        name="pi05_piper_real_lora",
+        model=pi0_config.Pi0Config(
+            pi05=True,
+            action_horizon=10,
+            paligemma_variant="gemma_2b_lora",
+            action_expert_variant="gemma_300m_lora",
+        ),
+        data=LeRobotPiperDataConfig(
+            repo_id="zhiku/piper_real_train",
+            base_config=DataConfig(prompt_from_task=True),
+            wrist_only=True,
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
+        freeze_filter=pi0_config.Pi0Config(
+            pi05=True,
+            paligemma_variant="gemma_2b_lora",
+            action_expert_variant="gemma_300m_lora",
+        ).get_freeze_filter(),
+        num_train_steps=1000,
+        batch_size=8,
+        num_workers=2,
+        save_interval=250,
+        log_interval=25,
+        ema_decay=None,
+        wandb_enabled=False,
+    ),
 ]
 
 if len({config.name for config in _CONFIGS}) != len(_CONFIGS):
